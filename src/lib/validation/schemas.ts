@@ -87,6 +87,7 @@ export const customerConstraintsSchema = z.object({
   genderPreferenceConflicted: z.boolean().optional().default(false),
   budgetPreferenceProvided: z.boolean().optional().default(false),
   pendingQuestion: z.enum(["use_group", "eu_size", "gender", "budget"]).nullable().optional().default(null),
+  clarificationAttempts: z.number().int().min(0).default(0),
   understanding: z.object({
     deterministicFields: z.array(z.string().trim().min(1)).default([]),
     semanticFields: z.array(z.string().trim().min(1)).default([]),
@@ -97,6 +98,15 @@ export const customerConstraintsSchema = z.object({
   genderPreferenceProvided: constraints.genderPreferenceProvided || constraints.genderFit !== null,
   budgetPreferenceProvided: constraints.budgetPreferenceProvided || constraints.budgetMax !== null,
 }));
+
+export const pendingConversationActionSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("set_budget"),
+    budgetMax: z.number().finite().nonnegative(),
+  }).strict(),
+  z.object({ type: z.literal("clear_optional_preferences") }).strict(),
+  z.object({ type: z.literal("start_new_search") }).strict(),
+]);
 
 export const recommendationClaimSchema = z
   .object({

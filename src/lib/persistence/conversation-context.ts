@@ -1,12 +1,16 @@
 import { getSupabaseServerClient } from "../supabase/client";
-import { customerConstraintsSchema } from "../validation/schemas";
-import type { CustomerConstraints } from "../domain";
+import {
+  customerConstraintsSchema,
+  pendingConversationActionSchema,
+} from "../validation/schemas";
+import type { CustomerConstraints, PendingConversationAction } from "../domain";
 
 export async function loadConversationContext(conversationId: string): Promise<{
   constraints: CustomerConstraints | null;
   previousRecommendationPrice: number | null;
   previousRecommendationProductIds: string[];
   recentMessages: Array<{ role: "user" | "assistant"; content: string }>;
+  pendingAction: PendingConversationAction | null;
 }> {
   const client = getSupabaseServerClient();
   if (!client) throw new Error("Conversation storage unavailable");
@@ -34,10 +38,14 @@ export async function loadConversationContext(conversationId: string): Promise<{
       .filter((value): value is string => typeof value === "string")
       .slice(0, 3)
     : [];
+  const pendingActionResult = metadata && typeof metadata === "object" && !Array.isArray(metadata)
+    ? pendingConversationActionSchema.safeParse(metadata.pendingAction)
+    : null;
   return {
     constraints: parsed.success ? parsed.data : null,
     previousRecommendationPrice: typeof price === "number" ? price : null,
     previousRecommendationProductIds: productIds,
+    pendingAction: pendingActionResult?.success ? pendingActionResult.data : null,
     recentMessages: rows.slice().reverse().map((row) => ({
       role: row.role as "user" | "assistant",
       content: String(row.content).slice(0, 800),

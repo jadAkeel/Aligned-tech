@@ -242,6 +242,7 @@ describe("Persistence Repository Layer", () => {
       } as unknown as SupabaseClient<Database>;
 
       const mockResult = createMockPipelineResult();
+      mockResult.pendingAction = { type: "set_budget", budgetMax: 155 };
       const turnResult = await persistChatTurn(
         {
           userMessage: "Baddi running shoe size 42",
@@ -261,6 +262,9 @@ describe("Persistence Repository Layer", () => {
       expect(tables.message_recommendations.length).toBe(1);
       expect(tables.message_evaluations.length).toBe(1);
       expect(tables.evaluation_claims.length).toBe(1);
+      expect(tables.messages[1].metadata).toMatchObject({
+        pendingAction: { type: "set_budget", budgetMax: 155 },
+      });
     });
 
     it("enforces revocation and expiry on token report retrieval", async () => {

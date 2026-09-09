@@ -279,7 +279,7 @@ export function RecommendationAssistant({
             <label className="flex items-start gap-2 pb-3">
               <input type="checkbox" checked={shareForReview} disabled={isValidating}
                 onChange={(event) => setShareForReview(event.target.checked)} />
-              Allow this conversation to appear in the public reviewer dashboard (sanitized for privacy). Leave unchecked to keep it private.
+              Share this conversation with the boutique owner for quality review. It will only appear in the private owner dashboard; leave unchecked to keep it out of review.
             </label>
           </details>
         )}

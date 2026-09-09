@@ -41,7 +41,15 @@ Return exactly one JSON object with these fields only:
 Classify meaning across Lebanese Arabic, Lebanese Arabizi, Arabic script,
 English, typos, code-switching, indirect descriptions, negation, and corrections.
 Use the final corrected positive request. Understand collection, size, and budget
-meaning instead of relying on a fixed vocabulary. The customer-facing choices are men, women,
+meaning instead of relying on a fixed vocabulary. Customer activity words often
+carry Lebanese attached prepositions (lltrail, ltrail, lal hiking) or one-character
+typos and transpositions (hicking for hiking, runnign for running, trial for trail):
+resolve them to the matching useGroup with high confidence only when the footwear
+or sneaker-search context makes that reading safe, and mark useAmbiguous true
+otherwise. A correction marker (asdi, asdai, 2asde, actually, I mean, instead,
+قصدي, بدل) means the request after the marker replaces the earlier activity;
+never carry the contradicted activity forward. Quote evidence exactly as written,
+typos included. The customer-facing choices are men, women,
 or no_preference. The literal term "unisex" is not an accepted choice: do not
 map it to no_preference. budgetPreference may only express that the customer
 explicitly has no fixed maximum. Put an explicit maximum amount in budgetMax and

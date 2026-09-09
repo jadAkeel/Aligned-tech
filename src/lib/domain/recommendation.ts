@@ -21,12 +21,19 @@ export interface CustomerConstraints {
   genderPreferenceConflicted?: boolean;
   budgetPreferenceProvided?: boolean;
   pendingQuestion?: "use_group" | "eu_size" | "gender" | "budget" | null;
+  /** Consecutive turns asking the same pending slot (loop-escalation state). */
+  clarificationAttempts?: number;
   understanding?: {
     deterministicFields: string[];
     semanticFields: string[];
     semanticStatus: "not_needed" | "applied" | "low_confidence" | "unavailable" | "invalid";
   };
 }
+
+export type PendingConversationAction =
+  | { type: "set_budget"; budgetMax: number }
+  | { type: "clear_optional_preferences" }
+  | { type: "start_new_search" };
 
 export type EvidenceField =
   | keyof Pick<

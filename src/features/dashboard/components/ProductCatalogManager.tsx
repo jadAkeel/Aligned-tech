@@ -489,7 +489,7 @@ export function ProductCatalogManager({
           <p className="text-xs text-[#6F655B] mt-0.5">
             {isOwner
               ? "Owner CRUD controls: adjust pricing, toggle stock availability, trigger Gemini image analysis, and manage archival."
-              : "Public reviewer view: inspect verified specifications, ground truth prices, and silhouette profiles in read-only mode."}
+              : "An authenticated owner session is required to manage the catalogue."}
           </p>
         </div>
 
@@ -543,7 +543,7 @@ export function ProductCatalogManager({
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-2 rounded-full bg-[#5D704F]" />
             <span className="text-[#6F655B]">
-              <strong className="text-[#2B2722]">Public Reviewer — Read Only:</strong> The product catalogue is in read-only mode for evaluation. Adding products, editing prices, toggling stock, attaching photos, and running visual analysis require Boutique Owner sign-in.
+              <strong className="text-[#2B2722]">Owner session required:</strong> Sign in through the owner portal to add products, edit prices, manage stock, attach photos, or run visual analysis.
             </span>
           </div>
           {onRequestOwnerLogin && (

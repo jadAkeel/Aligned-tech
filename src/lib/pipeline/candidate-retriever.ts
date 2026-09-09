@@ -1,4 +1,7 @@
 import type { CustomerConstraints, Product, UseGroup } from "@/lib/domain";
+import { USE_GROUP_KEYWORDS, resolveActivityTerm } from "./activity-term-resolver";
+
+export { USE_GROUP_KEYWORDS };
 
 export interface KnownCatalogueModel {
   id: string;
@@ -31,16 +34,6 @@ export const KNOWN_CATALOGUE_MODELS: KnownCatalogueModel[] = [
   { id: "prod_gum_classic", name: "Gum Classic", slug: "gum-classic", aliases: ["gum classic", "gumclassic"], useGroup: "skate_retro" },
   { id: "prod_block_90", name: "Block 90", slug: "block-90", aliases: ["block 90", "block90"], useGroup: "skate_retro" },
 ];
-
-const USE_GROUP_KEYWORDS: Record<UseGroup, string[]> = {
-  road_running: ["run", "running", "runner", "raked", "rakd", "reked", "rkud", "rkod", "10k", "5k", "marathon", "tempo", "asphalt", "ركض", "للركض", "جري"],
-  walking: ["walk", "walking", "mashy", "mashi", "mashe", "mashye", "llmashi", "lalmashi", "commute", "daily commute", "مشي", "للمشي", "يومي"],
-  training_gym: ["gym", "strength training", "cross training", "squat", "squats", "deadlift", "lift", "lifting", "hiit", "workout", "weights", "حديد", "نادي", "تمارين"],
-  lifestyle_casual: ["lifestyle", "casual", "white sneaker", "streetwear", "ستايل", "كاجوال"],
-  trail_outdoor: ["trail", "hiking", "mountain", "outdoor", "chouf", "cedars", "jabal", "تسلق", "طبيعة", "جبل"],
-  court_basketball: ["court", "basketball", "hoops", "hardwood", "ankle support", "كرة سلة", "باسكت"],
-  skate_retro: ["skate", "skating", "board", "retro", "gum sole", "90s", "vintage", "تزلج"],
-};
 
 const FOOTWEAR_TERMS = new Set([
   "shoe", "shoes", "sneaker", "sneakers", "trainer", "trainers", "footwear",
@@ -189,21 +182,66 @@ export function finalizeRequiredProfile(constraints: CustomerConstraints): Custo
     needsClarification: pendingQuestion !== null,
     pendingQuestion,
     clarificationQuestion: pendingQuestion ? buildClarificationQuestion(constraints, pendingQuestion) : null,
+    clarificationAttempts: constraints.clarificationAttempts
+      ?? (pendingQuestion ? 1 : 0),
   };
 }
 
 function correctionTail(input: string): string {
-  const pattern = /\b(?:actually|instead|now|correction|i\s+mean|make\s+that|asdi)\b|قصدي|بدل|هلق/gi;
+  const pattern = /\b(?:actually|instead|now|correction|i\s+mean|make\s+that|asdi|asdai|2asd[aei])\b|قصدي|بدل|هلق/gi;
   const matches = Array.from(input.matchAll(pattern));
   const last = matches.at(-1);
   return last?.index === undefined ? input : input.slice(last.index + last[0].length);
+}
+
+const CORRECTION_MARKER_PATTERN =
+  /\b(?:actually|instead|correction|i\s+mean|make\s+that|asdi|asdai|2asd[aei])\b|قصدي|بدل/i;
+
+/** True when the customer explicitly marks this turn as a correction. */
+export function detectCorrectionTurn(input: string): boolean {
+  return CORRECTION_MARKER_PATTERN.test(input);
+}
+
+function hasFootwearSignal(input: string): boolean {
+  const tokens = normalizeCustomerText(input).match(/[a-z0-9]+/g) ?? [];
+  return tokens.some((token) => FOOTWEAR_TERMS.has(token)) ||
+    /صباط|سبادرين|حذاء|احذيه|سنيكر|بوط|جزمه/.test(input);
+}
+
+/**
+ * Whether the current turn carries sneaker-shopping signals that make bounded
+ * typo/prefix resolution safe. Used to gate the activity-term resolver.
+ */
+export function hasSneakerShoppingContext(
+  input: string,
+  constraints: Pick<
+    CustomerConstraints,
+    "sizes" | "genderPreferenceProvided" | "budgetPreferenceProvided" | "mentionedProductIds"
+  >,
+): boolean {
+  return hasFootwearSignal(input) ||
+    constraints.sizes.length > 0 ||
+    Boolean(constraints.genderPreferenceProvided) ||
+    Boolean(constraints.budgetPreferenceProvided) ||
+    (constraints.mentionedProductIds?.length ?? 0) > 0;
 }
 
 export function isExplicitNewSearchRequest(input: string): boolean {
   return /\b(start over|new search|forget that|nballish men jdid|mnballish men jdid|talab jdid|pair jdid)\b|من اول|من جديد|طلب جديد/i.test(input);
 }
 
-export function extractCustomerConstraints(input: string, catalogue?: Product[]): CustomerConstraints {
+export interface ConstraintExtractionOptions {
+  /** Previous turn was waiting for the activity slot. */
+  pendingUseGroup?: boolean;
+  /** An active sneaker conversation already established an activity. */
+  conversationHasUse?: boolean;
+}
+
+export function extractCustomerConstraints(
+  input: string,
+  catalogue?: Product[],
+  options?: ConstraintExtractionOptions,
+): CustomerConstraints {
   const lower = normalizeCustomerText(input);
   const preferenceText = normalizeCustomerText(correctionTail(input));
   const deterministicFields = new Set<string>();
@@ -409,6 +447,31 @@ export function extractCustomerConstraints(input: string, catalogue?: Product[])
 
   const detectedLanguage = detectCustomerLanguage(input);
 
+  // Centralized bounded typo/prefix resolution. Exact keyword matches above
+  // are status quo; the resolver only ADDS high-confidence prefix/fuzzy
+  // resolutions (gated by sneaker context) and stays silent otherwise.
+  // Medium-confidence and ambiguous outcomes are handled by the caller.
+  const activityResolution = resolveActivityTerm(intentText, {
+    sneakerContext: hasFootwearSignal(preferenceText) ||
+      sizes.length > 0 ||
+      budgetPreferenceProvided ||
+      genderPreferenceProvided ||
+      mentionedProductIds.length > 0,
+    pendingUseGroup: options?.pendingUseGroup === true,
+    conversationHasUse: options?.conversationHasUse === true,
+  });
+  if (
+    activityResolution.useGroup &&
+    activityResolution.confidence === "high" &&
+    !matchedGroups.includes(activityResolution.useGroup) &&
+    !excludedUseGroups.includes(activityResolution.useGroup) &&
+    activityResolution.matchedToken &&
+    !isKeywordNegated(activityResolution.matchedToken)
+  ) {
+    matchedGroups.push(activityResolution.useGroup);
+    deterministicFields.add("useGroups");
+  }
+
   return finalizeRequiredProfile({
     useGroups: matchedGroups,
     excludedUseGroups,
@@ -449,7 +512,7 @@ export function mergeCustomerConstraints(
   const replyNumbers = Array.from(normalizedReply.matchAll(/(?<![a-z0-9\u0600-\u06ff])\d+(?:\.\d+)?(?![a-z0-9\u0600-\u06ff])/g));
   const hasExplicitNonBudgetNumberLabel = /\b(?:size|eu|pointure|age|3omor|3emr)\b|مقاس|قياس|نمره|عمر/i.test(normalizedReply);
   const hasNegativeAmount = /(?:^|\s)-\s*\d/.test(normalizedReply);
-  const isBudgetCorrection = /\b(?:actually|instead|correction|i\s+mean|make\s+that|asdi)\b|قصدي|بدل/i.test(text);
+  const isBudgetCorrection = /\b(?:actually|instead|correction|i\s+mean|make\s+that|asdi|asdai|2asd[aei])\b|قصدي|بدل/i.test(text);
   const contextualNumber = replyNumbers.length === 1 ? Number(replyNumbers[0][0]) : null;
   const shouldTreatAsContextualBudget = !current.budgetPreferenceProvided &&
     replyNumbers.length === 1 &&
@@ -463,6 +526,24 @@ export function mergeCustomerConstraints(
     );
   const contextualBudget = shouldTreatAsContextualBudget ? contextualNumber : null;
   const hasContextualBudget = contextualBudget !== null && Number.isFinite(contextualBudget) && contextualBudget >= 0;
+  const correctionDetected = detectCorrectionTurn(text);
+  // An explicit correction whose replacement carries no other shopping signal
+  // contradicts the previous activity: inherit nothing for the activity slot.
+  // Turns that refine the search (size/budget/gender/product/feature signals)
+  // keep the previous activity.
+  const currentHasShoppingSignal =
+    current.sizes.length > 0 ||
+    current.budgetPreferenceProvided ||
+    current.genderPreferenceProvided ||
+    (current.mentionedProductIds?.length ?? 0) > 0 ||
+    current.colors.length > 0 ||
+    current.requiredFeatures.length > 0 ||
+    (current.excludedUseGroups?.length ?? 0) > 0 ||
+    // A bare number is a potential budget/size refinement, not an activity
+    // contradiction (e.g. "asdi 85" corrects the budget, keeps the activity).
+    replyNumbers.length > 0;
+  const correctionClearsActivity =
+    correctionDetected && current.useGroups.length === 0 && !currentHasShoppingSignal;
   const activityChanged = current.useGroups.length > 0 && !current.useGroups.some((g) => previous.useGroups.includes(g));
   const selectedGenderFit = current.genderPreferenceConflicted
     ? null
@@ -476,7 +557,7 @@ export function mergeCustomerConstraints(
   const secondReference = /\b(el\s*tene|eltane|the\s+second|second\s+one)\b|التاني|الثاني/i.test(text);
   const referencedIds = current.mentionedProductIds?.length
     ? current.mentionedProductIds
-    : activityChanged
+    : activityChanged || correctionClearsActivity
       ? []
       : previous.mentionedProductIds?.length
         ? previous.mentionedProductIds
@@ -503,7 +584,12 @@ export function mergeCustomerConstraints(
     ...current,
     useGroups: current.useGroups.length
       ? current.useGroups
-      : previous.useGroups.filter((group) => !current.excludedUseGroups?.includes(group)),
+      : correctionClearsActivity
+        // Explicit correction with an unresolved replacement: the previous
+        // activity is contradicted, so it must not be inherited. Profile
+        // slots (size/gender/budget) below still survive.
+        ? []
+        : previous.useGroups.filter((group) => !current.excludedUseGroups?.includes(group)),
     excludedUseGroups: Array.from(new Set([
       ...(previous.excludedUseGroups ?? []),
       ...(current.excludedUseGroups ?? []),
@@ -557,7 +643,15 @@ export function mergeCustomerConstraints(
     merged.requiredFeatures = [];
     merged.excludedFeatures = [];
   }
-  return finalizeRequiredProfile(merged);
+  const finalized = finalizeRequiredProfile(merged);
+  // Consecutive same-slot clarification attempts drive loop escalation.
+  // Fresh slots start at 1; resolved profiles reset to 0.
+  const previousPending = previous.pendingQuestion ?? null;
+  const previousAttempts = previous.clarificationAttempts ?? 0;
+  finalized.clarificationAttempts = finalized.pendingQuestion
+    ? (finalized.pendingQuestion === previousPending ? previousAttempts + 1 : 1)
+    : 0;
+  return finalized;
 }
 
 export function productMatchesFeature(product: Product, feature: string): boolean {

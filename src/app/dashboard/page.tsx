@@ -13,7 +13,7 @@ import { DashboardOverview } from "@/features/dashboard/components/DashboardOver
 import { ConversationInspector } from "@/features/dashboard/components/ConversationInspector";
 import { ProductCatalogManager } from "@/features/dashboard/components/ProductCatalogManager";
 import { AssistantSettingsManager } from "@/features/dashboard/components/AssistantSettingsManager";
-import { getAuthHeaders } from "@/lib/auth/client-auth";
+import { getAuthHeaders, logoutOwner } from "@/lib/auth/client-auth";
 import type { Product } from "@/lib/domain/product";
 import type { PaginationMetadata } from "@/features/dashboard/components/ConversationInspector";
 
@@ -28,6 +28,7 @@ export default function DashboardPage() {
   const [convPagination, setConvPagination] = useState<PaginationMetadata | undefined>(undefined);
   const [dataError, setDataError] = useState<string | null>(null);
   const isOwner = true;
+  const [isSigningOut, setIsSigningOut] = useState(false);
   const [conversationSummaryLoading, setConversationSummaryLoading] = useState(true);
   const [conversationDetailsLoadingId, setConversationDetailsLoadingId] = useState<string | null>(null);
   const detailRequestSequence = useRef(0);
@@ -127,6 +128,20 @@ export default function DashboardPage() {
     setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
   };
 
+  const handleSignOut = async () => {
+    setIsSigningOut(true);
+    setDataError(null);
+
+    try {
+      await logoutOwner();
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      setDataError("Could not sign out. Please try again.");
+      setIsSigningOut(false);
+    }
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF8F3] text-[#2B2722]">
       <Header />
@@ -135,14 +150,25 @@ export default function DashboardPage() {
 
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-[#CFC0AE]">
           <div>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#5D704F]/30 bg-[#5D704F]/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-[#5D704F]">
+              <span className="h-2 w-2 rounded-full bg-[#5D704F]" aria-hidden="true" />
+              Private owner area
+            </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold text-[#2B2722] tracking-tight">
-              Assistant Quality Dashboard
+              Boutique Owner Dashboard
             </h1>
             <p className="text-xs sm:text-sm text-[#6F655B] mt-1">
               Review customer conversations, monitor answer quality, and manage the catalogue and assistant settings.
             </p>
           </div>
-
+          <button
+            type="button"
+            onClick={() => { void handleSignOut(); }}
+            disabled={isSigningOut}
+            className="self-start rounded-md border border-[#CFC0AE] bg-white px-4 py-2 text-xs font-semibold text-[#6F655B] transition-colors hover:border-[#A44A2F] hover:text-[#A44A2F] disabled:cursor-not-allowed disabled:opacity-60 md:self-auto"
+          >
+            {isSigningOut ? "Signing out..." : "Sign out"}
+          </button>
         </div>
 
 

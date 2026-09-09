@@ -92,7 +92,7 @@ export function AssistantSettingsManager({
       <div className="border border-[#CFC0AE] bg-white">
         <div className="flex flex-col gap-4 border-b border-[#CFC0AE] bg-[#FAF8F3] p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#667052]">Read-only reviewer view</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#667052]">Owner session required</p>
             <h2 className="mt-1 text-lg font-bold text-[#2B2722]">Assistant settings</h2>
             <p className="mt-1 text-xs text-[#6F655B]">The owner can change customer-facing tone and boutique information without a developer.</p>
           </div>
@@ -129,7 +129,7 @@ export function AssistantSettingsManager({
           <p className="text-xs text-[#6F655B] mt-0.5">
             {isOwner
               ? "Owner-configurable parameters governing persona, model selection, temperature, and grounding strictness."
-              : "Read-only view of active assistant parameters for public reviewer evaluation."}
+              : "An authenticated owner session is required to view and change assistant configuration."}
           </p>
         </div>
 
@@ -152,7 +152,7 @@ export function AssistantSettingsManager({
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-2 rounded-full bg-[#5D704F]" />
             <span className="text-[#6F655B]">
-              <strong className="text-[#2B2722]">Public Reviewer — Read Only:</strong> Assistant settings are locked for review. Sign in as Boutique Owner to modify tone, greeting, temperature, and verified boutique information.
+              <strong className="text-[#2B2722]">Owner session required:</strong> Sign in through the owner portal to modify tone, greeting, temperature, and verified boutique information.
             </span>
           </div>
           <button
@@ -302,7 +302,7 @@ export function AssistantSettingsManager({
           {settings.isPromptRedacted && (
             <div className="mb-3 p-3 rounded-md bg-[#FAF8F3] border border-[#CFC0AE] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
               <span className="text-[#6F655B]">
-                Prompt instructions are protected for public reviewers. Sign in as Boutique Owner to view full text and edit configuration.
+                Prompt instructions are private. Sign in through the owner portal to view the full text and edit configuration.
               </span>
               <button
                 type="button"

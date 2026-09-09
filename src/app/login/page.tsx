@@ -46,7 +46,7 @@ export default function LoginPage() {
               Owner Portal Sign In
             </h1>
             <p className="text-xs text-[#6F655B]">
-              Authenticate to manage live catalogue stock, pricing, visual attributes, and assistant settings.
+              This is a private owner area. Sign in to manage catalogue stock, pricing, conversations, and assistant settings.
             </p>
           </div>
 
@@ -89,7 +89,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={isLoading}
-                className="w-full py-3 rounded-md bg-[#A44A2F] hover:bg-[#853722] text-[#2B2722] text-xs sm:text-sm font-bold transition-colors disabled:opacity-50 mt-2"
+                className="w-full py-3 rounded-md bg-[#A44A2F] hover:bg-[#853722] text-white text-xs sm:text-sm font-bold transition-colors disabled:opacity-50 mt-2"
               >
                 {isLoading ? "Authenticating..." : "Sign In to Operations"}
               </button>

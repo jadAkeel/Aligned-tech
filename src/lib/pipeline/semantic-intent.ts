@@ -14,6 +14,7 @@ import {
   buildSemanticIntentPrompt,
   SEMANTIC_INTENT_SYSTEM_PROMPT,
 } from "@/lib/gemini/prompts";
+import { SEMANTIC_INTENT_JSON_SCHEMA } from "@/lib/gemini/json-schemas";
 import type { RuntimeAssistantSettings } from "@/lib/persistence/assistant-settings-repository";
 import { parseGeminiJson, withTimeout } from "@/lib/gemini/structured-output";
 
@@ -144,6 +145,7 @@ export async function interpretSemanticIntent(
           config: {
             systemInstruction: SEMANTIC_INTENT_SYSTEM_PROMPT,
             responseMimeType: "application/json",
+            responseJsonSchema: SEMANTIC_INTENT_JSON_SCHEMA,
             temperature: 0,
             thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
             maxOutputTokens: 768,

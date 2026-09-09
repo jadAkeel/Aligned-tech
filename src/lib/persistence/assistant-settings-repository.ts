@@ -46,7 +46,9 @@ export const DEFAULT_RUNTIME_ASSISTANT_SETTINGS: RuntimeAssistantSettings = {
   source: "defaults",
 };
 
-const SUPPORTED_GEMINI_MODELS = new Set(["gemini-3.5-flash"]);
+// Single source of truth for accepted production models. Keep aligned with
+// the configured GEMINI_MODEL environment default and client fallback.
+const SUPPORTED_GEMINI_MODELS = new Set(["gemini-3.5-flash", "gemini-3.6-flash"]);
 
 function isDialectFormality(
   value: unknown

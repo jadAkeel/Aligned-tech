@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CATALOGUE_PRODUCTS } from "@/features/catalog/components/catalog-data";
-import type { CustomerConstraints } from "@/lib/domain";
+import type { CustomerConstraints, PendingConversationAction } from "@/lib/domain";
 import { executeRecommendationPipeline, type PipelineExecutionResult } from "./recommendation-engine";
 
 beforeEach(() => vi.stubEnv("GEMINI_API_KEY", ""));
@@ -11,17 +11,20 @@ async function runConversation(messages: string[]): Promise<PipelineExecutionRes
   let constraints: CustomerConstraints | null = null;
   let previousRecommendationPrice: number | null = null;
   let previousRecommendationProductIds: string[] = [];
+  let pendingAction: PendingConversationAction | null = null;
 
   for (const message of messages) {
     const result = await executeRecommendationPipeline(message, CATALOGUE_PRODUCTS, undefined, {
       constraints,
       previousRecommendationPrice,
       previousRecommendationProductIds,
+      pendingAction,
     });
     results.push(result);
     constraints = result.constraints;
     previousRecommendationPrice = result.recommendedProducts[0]?.priceAmount ?? previousRecommendationPrice;
     previousRecommendationProductIds = result.recommendedProducts.map((product) => product.id);
+    pendingAction = result.pendingAction ?? null;
   }
 
   return results;
@@ -244,6 +247,98 @@ describe("human concierge conversation scenarios", () => {
     expect(results[3].responseKind).toBe("no_match");
     expect(results[4].responseKind).toBe("recommendation");
     expect(results[4].recommendedProducts.map((product) => product.name)).toContain("Longway");
+  });
+
+  it.each([
+    "ok",
+    "eh ok badi yeh",
+    "yes go ahead",
+    "تمام",
+    "أوكي أكيد",
+  ])("applies a proposed budget after a natural confirmation: %s", async (confirmation) => {
+    const results = await runConversation([
+      "mashy size 45 men budget 100",
+      confirmation,
+    ]);
+    const proposal = results[0];
+    const accepted = results[1];
+
+    expect(proposal.pendingAction).toEqual({ type: "set_budget", budgetMax: 135 });
+    expect(accepted.constraints.budgetMax).toBe(135);
+    expect(accepted.responseKind).toBe("recommendation");
+    expect(accepted.recommendedProducts.map((product) => product.name)).toContain("Longway");
+    expect(accepted.pendingAction).toBeNull();
+  });
+
+  it("keeps the old budget after rejection and does not repeat the rejected proposal", async () => {
+    const results = await runConversation([
+      "mashy size 45 men budget 100",
+      "la2 ma badi",
+    ]);
+    const rejected = results[1];
+
+    expect(rejected.constraints.budgetMax).toBe(100);
+    expect(rejected.draft.responseText).toContain("bkhalli budgetak $100");
+    expect(rejected.draft.responseText).not.toContain("t3alle el budget la $135");
+    expect(rejected.pendingAction).toEqual({ type: "start_new_search" });
+  });
+
+  it("clears optional preferences after confirming the proposed relaxation", async () => {
+    const results = await runConversation([
+      "mashy size 42 men budget 120 waterproof white",
+      "eh tamam",
+    ]);
+    const proposal = results[0];
+    const accepted = results[1];
+
+    expect(proposal.pendingAction).toEqual({ type: "clear_optional_preferences" });
+    expect(accepted.constraints.colors).toEqual([]);
+    expect(accepted.constraints.requiredFeatures).toEqual([]);
+    expect(accepted.constraints.excludedFeatures).toEqual([]);
+    expect(accepted.responseKind).toBe("recommendation");
+    expect(accepted.pendingAction).toBeNull();
+  });
+
+  it("starts a clean search after confirming a start-over proposal", async () => {
+    const results = await runConversation([
+      "mashy size 48 men budget 100",
+      "yes",
+    ]);
+    const proposal = results[0];
+    const restarted = results[1];
+
+    expect(proposal.pendingAction).toEqual({ type: "start_new_search" });
+    expect(restarted.constraints.useGroups).toEqual([]);
+    expect(restarted.constraints.sizes).toEqual([]);
+    expect(restarted.constraints.budgetMax).toBeNull();
+    expect(restarted.constraints.pendingQuestion).toBe("use_group");
+    expect(restarted.responseKind).toBe("clarification");
+    expect(restarted.pendingAction).toBeNull();
+  });
+
+  it("does not apply a pending action when the customer provides explicit replacement criteria", async () => {
+    const results = await runConversation([
+      "mashy size 45 men budget 100",
+      "ok bas size 42",
+    ]);
+    const revised = results[1];
+
+    expect(revised.constraints.sizes).toEqual([42]);
+    expect(revised.constraints.budgetMax).toBe(100);
+    expect(revised.responseKind).toBe("recommendation");
+    expect(revised.pendingAction).toBeNull();
+  });
+
+  it("prefers a numeric alternative over an acknowledgement in the same message", async () => {
+    const results = await runConversation([
+      "mashy size 45 men budget 100",
+      "ok bas 120",
+    ]);
+    const revised = results[1];
+
+    expect(revised.constraints.budgetMax).toBe(120);
+    expect(revised.responseKind).toBe("no_match");
+    expect(revised.draft.responseText).toContain("budgetak $120");
   });
 
   it.each([

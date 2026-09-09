@@ -46,7 +46,7 @@ export function ProductFactsEditor({
           </h3>
           <p className="text-xs text-[#6F655B] mt-0.5">
             {readOnly
-              ? "Verified catalogue attributes used for deterministic grounding. Read-only in Public Reviewer Mode."
+              ? "Verified catalogue attributes used for deterministic grounding. Owner access is required to edit them."
               : "Enter verified catalogue facts. Leave unknown measurements blank and select unknown where appropriate."}
           </p>
         </div>

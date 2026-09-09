@@ -178,7 +178,7 @@ test.describe("KicksGuide Boutique Concierge End-to-End Journeys", () => {
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login$/);
     await expect(page.getByRole("heading", { name: "Owner Portal Sign In" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Assistant Quality Dashboard" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Boutique Owner Dashboard" })).toHaveCount(0);
   });
 
   test("Journey 3b: forged browser storage cannot bypass owner authentication", async ({ page }) => {

@@ -48,7 +48,7 @@ export function ConversationInspector({
           <div className="flex items-center gap-2.5">
             <span className="w-2 h-2 rounded-full bg-[#5D704F]" />
             <span className="text-[#6F655B]">
-              <strong className="text-[#2B2722]">Public Reviewer — Read Only:</strong> Only sessions explicitly shared by customers are displayed, with personal identifying information (PII) automatically redacted. Private customer transcripts require Boutique Owner credentials.
+              <strong className="text-[#2B2722]">Owner session required:</strong> Customer conversations are available only inside the authenticated owner dashboard.
             </span>
           </div>
           {onRequestOwnerLogin && (

@@ -3,6 +3,7 @@ import { ThinkingLevel } from "@google/genai";
 import { evaluateAssistantDraft, type EvaluationResult } from "@/features/evaluation";
 import type {
   CustomerConstraints,
+  PendingConversationAction,
   Product,
   RecommendationClaim,
   ProductRecommendation,
@@ -20,23 +21,33 @@ import {
   type GeminiFailureCode,
 } from "../gemini/client";
 import { buildRecommendationPrompt, buildSystemInstruction } from "../gemini/prompts";
+import { ASSISTANT_DRAFT_JSON_SCHEMA } from "../gemini/json-schemas";
 import {
   attachAuditedClaims,
 } from "../gemini/prose-audit";
 import { parseGeminiJson, withTimeout } from "../gemini/structured-output";
 export { parseGeminiJson } from "../gemini/structured-output";
 import {
+  createStageTimer,
+  elapsedMs,
+  nowMs,
+  type StageTimings,
+} from "./pipeline-telemetry";
+import {
   DEFAULT_RUNTIME_ASSISTANT_SETTINGS,
   type RuntimeAssistantSettings,
 } from "../persistence/assistant-settings-repository";
 import {
+  detectCorrectionTurn,
   extractCustomerConstraints,
   filterAndRankCandidates,
   classifyConversationIntent,
   finalizeRequiredProfile,
+  hasSneakerShoppingContext,
   isExplicitNewSearchRequest,
   mergeCustomerConstraints,
 } from "./candidate-retriever";
+import { resolveActivityTerm } from "./activity-term-resolver";
 import { interpretSemanticIntent, semanticEvidenceMatches } from "./semantic-intent";
 
 export interface PipelineExecutionResult {
@@ -53,6 +64,23 @@ export interface PipelineExecutionResult {
   understandingErrorCode?: GeminiFailureCode | null;
   suggestedReplies?: string[];
   responseKind: "recommendation" | "clarification" | "no_match" | "out_of_scope";
+  /** Additive latency/telemetry fields (non-breaking). */
+  stages?: StageTimings;
+  semanticExecuted?: boolean;
+  semanticSkipReason?: string | null;
+  mainAttempts?: number;
+  regenerated?: boolean;
+  fastPath?: { used: boolean; reason: string | null };
+  outputChars?: number;
+  effectiveMaxOutputTokens?: number;
+  providerCalls?: { semantic: number; main: number };
+  pendingAction?: PendingConversationAction | null;
+  /** Additive redacted conversational-intent telemetry (non-breaking). */
+  resolutionKind?: string | null;
+  resolutionConfidence?: string | null;
+  correctionDetected?: boolean;
+  stalePrevented?: boolean;
+  mergeSource?: string | null;
 }
 
 const GEMINI_REQUEST_TIMEOUT_MS = 20_000;
@@ -114,7 +142,7 @@ function detectProductQuestionFacets(input: string): ProductQuestionFacets {
   return {
     fit: /\bfit\b|كيف\s*(?:بيجي|بيطلع)|قياس(?:ه|و)|مقاس(?:ه|و)/i.test(input),
     materials: /\b(?:material|materials|upper|outsole)\b|الماد[هة]|الخامة|مصنوع/i.test(input),
-    price: /\b(?:price|cost|se3r|addeh)\b|السعر|قديش/i.test(input),
+    price: /\b(?:price|cost|se3e?r[ao]?|addeh)\b|السعر|قديش/i.test(input),
     sizes: /\b(?:size|sizes|pointure|eu)\b|المقاس|المقاسات|القياس|القياسات/i.test(input),
     cushioning: /\b(?:cushion|cushioning|soft|firm)\b|التبطين|طري|قاسي/i.test(input),
     support: /\b(?:support|stability|stable)\b|الدعم|الثبات/i.test(input),
@@ -127,6 +155,52 @@ function detectProductQuestionFacets(input: string): ProductQuestionFacets {
 
 function isProductFactQuestion(input: string): boolean {
   return Object.values(detectProductQuestionFacets(input)).some(Boolean);
+}
+
+export type FastPathReason =
+  | "named_product_factual"
+  | "named_product_comparison"
+  | null;
+
+/**
+ * Conservative deterministic fast-path gate for clear factual questions.
+ *
+ * Uses the verified deterministic draft only when the question is fully
+ * answerable from catalogue data: a known product is named, the question
+ * targets catalogue facets (price/size/materials/…), and there is no
+ * ambiguity requiring reasoning, comparison of unknown items, or profile
+ * clarification. Any doubt returns null so the caller falls back to Gemini.
+ */
+export function getDeterministicFastPathReason(
+  userMessage: string,
+  constraints: CustomerConstraints,
+  candidates: Product[],
+): FastPathReason {
+  const mentioned = constraints.mentionedProductIds ?? [];
+  if (mentioned.length === 0) return null;
+  if (candidates.length === 0) return null;
+  if (constraints.needsClarification) return null;
+  if (!isProductFactQuestion(userMessage)) return null;
+
+  const mentionedSet = new Set(mentioned);
+  const allMentionedResolved = mentioned.every((id) =>
+    candidates.some((product) => product.id === id),
+  );
+  if (!allMentionedResolved) return null;
+
+  const comparisonRequested =
+    Boolean(constraints.isComparison) || mentioned.length >= 2;
+  if (comparisonRequested) {
+    // Only allow deterministic comparison of explicitly named products.
+    if (mentioned.length < 2) return null;
+    const candidateIds = new Set(candidates.map((product) => product.id));
+    if (!mentioned.every((id) => candidateIds.has(id))) return null;
+    // Vague "which is better for …" without facets still needs reasoning.
+    void mentionedSet;
+    return "named_product_comparison";
+  }
+
+  return "named_product_factual";
 }
 
 function buildDeterministicDraft(
@@ -428,6 +502,90 @@ function buildDeterministicDraft(
 interface NoMatchGuidance {
   responseText: string;
   suggestedReplies: string[];
+  pendingAction: PendingConversationAction | null;
+}
+
+type PendingActionReply = "accept" | "reject" | null;
+
+function classifyPendingActionReply(input: string): PendingActionReply {
+  const normalized = input
+    .trim()
+    .toLowerCase()
+    .replace(/[.,!?؟،;:]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!normalized) return null;
+
+  if (/\b(?:no problem|mesh mushkle|mish mushkle)\b|ولا يهمك|مش مشكلة/i.test(normalized)) {
+    return "accept";
+  }
+  if (
+    /\b(?:no|nope|nah|la2|mish|mesh|not\s+now|later|ma\s+ba?dd[ei]|khalliha)\b|(?:^|\s)(?:لا|لأ|كلا|مش)(?:\s|$)|ما\s+بدي|مش\s+هلق|بعدين|خل(?:ي|ّي)ها/i.test(normalized)
+  ) {
+    return "reject";
+  }
+  if (
+    /\b(?:ok|okay|yes|yeah|yep|sure|fine|deal|confirm|confirmed|eh|ee|iyeh|tamam|akeed|go\s+ahead|go\s+for\s+it|sounds\s+good|do\s+it|badd?i\s+(?:yeh|yeha|yaha|iya|iyah))\b|(?:^|\s)(?:نعم|اي|إيه|ايه|تمام|موافق|أكيد|اكيد|أوكي|اوكي)(?:\s|$)|بدي\s+(?:ياه|ياها|إياه|إياها)|اعملها|نفذ/i.test(normalized)
+  ) {
+    return "accept";
+  }
+  return null;
+}
+
+function applyAcceptedPendingAction(
+  constraints: CustomerConstraints,
+  action: PendingConversationAction,
+): CustomerConstraints {
+  if (action.type === "set_budget") {
+    return finalizeRequiredProfile({
+      ...constraints,
+      budgetMax: action.budgetMax,
+      budgetPreferenceProvided: true,
+      understanding: {
+        semanticFields: constraints.understanding?.semanticFields ?? [],
+        semanticStatus: constraints.understanding?.semanticStatus ?? "not_needed",
+        deterministicFields: Array.from(new Set([
+          ...(constraints.understanding?.deterministicFields ?? []),
+          "budgetMax",
+          "budgetPreferenceProvided",
+        ])),
+      },
+    });
+  }
+  if (action.type === "clear_optional_preferences") {
+    return finalizeRequiredProfile({
+      ...constraints,
+      colors: [],
+      requiredFeatures: [],
+      excludedFeatures: [],
+    });
+  }
+  return constraints;
+}
+
+function buildRejectedPendingActionGuidance(
+  action: PendingConversationAction,
+  constraints: CustomerConstraints,
+): NoMatchGuidance {
+  if (action.type === "start_new_search") {
+    return {
+      responseText:
+        "Tamam, khallina 3a nafs el talab. 2elle shu baddak tghayyer: el size, el budget, aw el use.",
+      suggestedReplies: [],
+      pendingAction: null,
+    };
+  }
+
+  const keptPreference = action.type === "set_budget"
+    ? `budgetak $${constraints.budgetMax ?? 0}`
+    : "el preferences yalli 3taitne";
+  return {
+    responseText:
+      `Tamam, bkhalli ${keptPreference}. Ma fi match kamel 3a hal talab hala2. Baddak nballish men jdid?`,
+    suggestedReplies: ["Nballish men jdid"],
+    pendingAction: { type: "start_new_search" },
+  };
 }
 
 function formatUseGroupLabel(useGroup: string): string {
@@ -473,6 +631,7 @@ function buildNoMatchGuidance(
           `3anna ${closestByPrice.name} lal ${use}${sizeText}, bas se3ro $${closestByPrice.priceAmount} w budgetak $${constraints.budgetMax}. ` +
           `A2rab 7al iza fik t3alle el budget la $${closestByPrice.priceAmount}. Baddak 3addellak el budget la $${closestByPrice.priceAmount}?`,
         suggestedReplies: [`Budget $${closestByPrice.priceAmount}`, "Nballish men jdid"],
+        pendingAction: { type: "set_budget", budgetMax: closestByPrice.priceAmount },
       };
     }
   }
@@ -488,6 +647,7 @@ function buildNoMatchGuidance(
           `3anna options lal ${use} bi budgetak, bas size EU ${size} mesh available fiyon hala2. ` +
           "Ma baddi 2tar7 3leik size ghalat. Baddak nballish men jdid?",
         suggestedReplies: ["Nballish men jdid"],
+        pendingAction: { type: "start_new_search" },
       };
     }
   }
@@ -505,6 +665,7 @@ function buildNoMatchGuidance(
         `3anna ${closest.name} lal ${use}${size === null ? "" : ` b-size EU ${size}`}, ` +
         `bas ma bi-lebbe kel el color/features yalli talabeton. Baddak khafef hal preferences w farjik yeh?`,
       suggestedReplies: ["Bala hal preferences", "Nballish men jdid"],
+      pendingAction: { type: "clear_optional_preferences" },
     };
   }
 
@@ -513,6 +674,7 @@ function buildNoMatchGuidance(
       `3anna sneakers, bas ma fi option btijma3 hal talab kello hala2. ` +
       "Baddak nballish men jdid w nkhalle ahamm shi 3endak howwe el use?",
     suggestedReplies: ["Nballish men jdid"],
+    pendingAction: { type: "start_new_search" },
   };
 }
 
@@ -526,10 +688,13 @@ export async function executeRecommendationPipeline(
     previousRecommendationPrice: number | null;
     previousRecommendationProductIds?: string[];
     recentMessages?: Array<{ role: "user" | "assistant"; content: string }>;
+    pendingAction?: PendingConversationAction | null;
   }
 ): Promise<PipelineExecutionResult> {
-  const startTime = Date.now();
-  const requestDeadline = startTime + 45_000;
+  const wallStartTime = Date.now();
+  const monoStartTime = nowMs();
+  const stageTimer = createStageTimer();
+  const requestDeadline = wallStartTime + 45_000;
 
   const remainingProviderTime = (): number => {
     const remaining = requestDeadline - Date.now();
@@ -539,9 +704,30 @@ export async function executeRecommendationPipeline(
     return Math.min(GEMINI_REQUEST_TIMEOUT_MS, remaining);
   };
 
-
+  stageTimer.start("deterministicParse");
   let conversationIntent = classifyConversationIntent(userMessage);
-  let currentConstraints = extractCustomerConstraints(userMessage, catalogue);
+  const previousPendingQuestion = context?.constraints?.pendingQuestion ?? null;
+  const previousHadUse = Boolean(context?.constraints?.useGroups.length);
+  let currentConstraints = extractCustomerConstraints(userMessage, catalogue, {
+    pendingUseGroup: previousPendingQuestion === "use_group",
+    conversationHasUse: previousHadUse,
+  });
+  const explicitNewSearch = isExplicitNewSearchRequest(userMessage);
+  const hasExplicitCustomerUpdate = explicitNewSearch ||
+    /(?<![a-z0-9\u0600-\u06ff])[0-9٠-٩]+(?![a-z0-9\u0600-\u06ff])/i.test(userMessage) ||
+    /\b(?:but|bas|instead|actually|cheaper|arkhas|ar5as|different|ghayyer|change|asdi|asdai|2asd[aei])\b|بس|لكن|بدل|أرخص|ارخص|غير|غيّر|قصدي/i.test(userMessage) ||
+    currentConstraints.useGroups.length > 0 ||
+    currentConstraints.sizes.length > 0 ||
+    Boolean(currentConstraints.genderPreferenceProvided) ||
+    Boolean(currentConstraints.budgetPreferenceProvided) ||
+    Boolean(currentConstraints.mentionedProductIds?.length) ||
+    currentConstraints.colors.length > 0 ||
+    currentConstraints.requiredFeatures.length > 0 ||
+    currentConstraints.excludedFeatures.length > 0;
+  const pendingActionReply = context?.pendingAction && !hasExplicitCustomerUpdate
+    ? classifyPendingActionReply(userMessage)
+    : null;
+  stageTimer.end("deterministicParse");
   let semanticTokenCount = 0;
   let semanticFallback = false;
   let understandingErrorCode: GeminiFailureCode | null = null;
@@ -554,7 +740,6 @@ export async function executeRecommendationPipeline(
   );
   const contextHasUse = Boolean(context?.constraints?.useGroups.length);
   const contextHasProduct = Boolean(context?.constraints?.mentionedProductIds?.length);
-  const explicitNewSearch = isExplicitNewSearchRequest(userMessage);
   const hasResolvedProfile = currentConstraints.useGroups.length > 0 &&
     currentConstraints.sizes.length > 0 &&
     currentConstraints.genderPreferenceProvided &&
@@ -591,17 +776,41 @@ export async function executeRecommendationPipeline(
     !explicitNewSearch &&
     !isProductFactQuestion(userMessage) &&
     currentConstraints.useGroups.length === 0;
-  const needsSemanticUnderstanding = conversationIntent === "catalogue" &&
-    !currentConstraints.mentionedProductIds?.length &&
-    (needsSemanticForUseMeaning || needsSemanticForProfileMeaning || needsSemanticForProductScope);
+  let semanticSkipReason: string | null = null;
+  if (pendingActionReply !== null) {
+    semanticSkipReason = "pending_action_response";
+  } else if (conversationIntent !== "catalogue") {
+    semanticSkipReason = "special_intent";
+  } else if (explicitNewSearch) {
+    semanticSkipReason = "explicit_new_search";
+  } else if (currentConstraints.mentionedProductIds?.length) {
+    semanticSkipReason = "mentioned_product_fact";
+  } else if (getGeminiCircuitFailure() !== null) {
+    semanticSkipReason = "provider_circuit_open";
+  } else if (
+    !needsSemanticForUseMeaning &&
+    !needsSemanticForProfileMeaning &&
+    !needsSemanticForProductScope
+  ) {
+    semanticSkipReason = "deterministic_confident";
+  }
+  const needsSemanticUnderstanding =
+    semanticSkipReason === null &&
+    (needsSemanticForUseMeaning ||
+      needsSemanticForProfileMeaning ||
+      needsSemanticForProductScope);
   let semanticStartsNewSearch = false;
   let semanticProductScopeResolved = !needsSemanticForProductScope;
+  let semanticProviderCalls = 0;
   if (needsSemanticUnderstanding) {
+    stageTimer.start("semanticIntent");
     const semantic = await interpretSemanticIntent(
       userMessage,
       settings,
       context?.recentMessages,
     );
+    stageTimer.end("semanticIntent");
+    semanticProviderCalls = isGeminiConfigured() ? 1 : 0;
     semanticTokenCount = semantic.tokenCount;
     understandingErrorCode = semantic.errorCode;
     semanticFallback = semantic.status === "unavailable" || semantic.status === "invalid";
@@ -717,27 +926,107 @@ export async function executeRecommendationPipeline(
       });
     }
   }
+  if (!needsSemanticUnderstanding) {
+    stageTimer.record("semanticIntent", 0);
+  }
   const productScopeNeedsClarification = needsSemanticForProductScope && !semanticProductScopeResolved;
   const isSpecialIntent = conversationIntent !== "catalogue";
-  const previousConstraints = semanticStartsNewSearch && context?.constraints
-    ? { ...context.constraints, mentionedProductIds: [] }
-    : context?.constraints;
-  const constraints = mergeCustomerConstraints(
+  const acceptedStartOver = pendingActionReply === "accept" &&
+    context?.pendingAction?.type === "start_new_search";
+  const previousConstraints = acceptedStartOver
+    ? null
+    : semanticStartsNewSearch && context?.constraints
+      ? { ...context.constraints, mentionedProductIds: [] }
+      : context?.constraints;
+  let constraints = mergeCustomerConstraints(
     currentConstraints,
     previousConstraints,
     userMessage,
     context?.previousRecommendationPrice,
     context?.previousRecommendationProductIds
   );
+  if (
+    pendingActionReply === "accept" &&
+    context?.pendingAction &&
+    context.pendingAction.type !== "start_new_search"
+  ) {
+    constraints = applyAcceptedPendingAction(constraints, context.pendingAction);
+  }
+
+  // Deterministic activity resolution for messaging + redacted telemetry.
+  // Assignment already happened in the extractor; here medium-confidence and
+  // ambiguous outcomes become targeted confirmations, and repeated unresolved
+  // activity slots escalate instead of repeating the generic question.
+  const correctionDetected = detectCorrectionTurn(userMessage);
+  const stalePrevented =
+    correctionDetected &&
+    previousHadUse &&
+    currentConstraints.useGroups.length === 0 &&
+    constraints.useGroups.length === 0;
+  const mergeSource = explicitNewSearch
+    ? "new_search"
+    : stalePrevented
+      ? "correction_cleared"
+      : currentConstraints.useGroups.length > 0
+        ? "current"
+        : "inherited";
+  const activityResolution = resolveActivityTerm(userMessage, {
+    sneakerContext: hasSneakerShoppingContext(userMessage, currentConstraints),
+    pendingUseGroup: previousPendingQuestion === "use_group",
+    conversationHasUse: previousHadUse,
+  });
+  if (constraints.pendingQuestion === "use_group") {
+    let targetedClarification: string | null = null;
+    if (
+      activityResolution.kind === "fuzzy" &&
+      activityResolution.confidence === "medium" &&
+      activityResolution.useGroup
+    ) {
+      const label = formatUseGroupLabel(activityResolution.useGroup);
+      targetedClarification =
+        `2asdak ${label}? Iza eh 2elle shu el EU size taba3ak. ` +
+        `Iza la2 2elle la shu baddak yehon — running, mashy, gym, aw lifestyle?`;
+    } else if (
+      activityResolution.kind === "ambiguous" &&
+      activityResolution.candidates.length > 0
+    ) {
+      const options = activityResolution.candidates
+        .map((candidate) => formatUseGroupLabel(candidate.useGroup))
+        .join(" aw ");
+      targetedClarification = `Ma 2deret efham iza 2asdak ${options}. 2elle ayya wa7ad mennon?`;
+    } else if (
+      activityResolution.kind === "none" &&
+      (constraints.clarificationAttempts ?? 0) >= 2
+    ) {
+      targetedClarification =
+        "La shu baddak testa3melon aktar shi? Matalan: running, mashy, " +
+        "hiking/trail, gym, aw lifestyle — 2elle wa7ad mennon.";
+    }
+    if (targetedClarification) {
+      constraints = { ...constraints, clarificationQuestion: targetedClarification };
+    }
+  }
 
 
+  stageTimer.start("candidateRetrieval");
   const candidates = isSpecialIntent ? [] : filterAndRankCandidates(catalogue, constraints);
+  stageTimer.end("candidateRetrieval");
 
   let draft: StructuredAssistantDraft;
   let isFallback = semanticFallback;
   let estimatedTokens = semanticTokenCount;
   let generationError: string | null = null;
   let generationErrorCode: GeminiFailureCode | null = null;
+  let suggestedRepliesForResult: string[] | undefined;
+  let pendingActionForResult: PendingConversationAction | null = null;
+  let mainAttempts = 0;
+  let regenerated = false;
+  let outputChars = 0;
+  const fastPathState: { used: boolean; reason: FastPathReason } = {
+    used: false,
+    reason: null,
+  };
+  const effectiveMaxOutputTokens = Math.max(settings.maxOutputTokens, 4096);
 
   const generateGeminiDraft = async (correctionFeedback?: string): Promise<StructuredAssistantDraft> => {
     const ai = getGeminiClient();
@@ -759,19 +1048,21 @@ export async function executeRecommendationPipeline(
 
     const executeCall = async () => {
       const timeoutMs = remainingProviderTime();
+      mainAttempts += 1;
       const callPromise = ai.models.generateContent({
         model: settings.modelName,
         contents: promptText,
         config: {
           systemInstruction: buildSystemInstruction(settings),
           responseMimeType: "application/json",
+          responseJsonSchema: ASSISTANT_DRAFT_JSON_SCHEMA,
           temperature: settings.temperature,
 
 
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
 
 
-          maxOutputTokens: Math.max(settings.maxOutputTokens, 4096),
+          maxOutputTokens: effectiveMaxOutputTokens,
           abortSignal: AbortSignal.timeout(timeoutMs),
         },
       });
@@ -783,15 +1074,22 @@ export async function executeRecommendationPipeline(
       );
     };
 
-    const response = await callWithBoundedRetry(
-      executeCall,
-      1,
-      1000,
-      isRetryableGeminiFailure
-    );
+    stageTimer.start("mainGeneration");
+    let response: Awaited<ReturnType<typeof executeCall>>;
+    try {
+      response = await callWithBoundedRetry(
+        executeCall,
+        1,
+        1000,
+        isRetryableGeminiFailure
+      );
+    } finally {
+      stageTimer.end("mainGeneration");
+    }
 
     estimatedTokens += response.usageMetadata?.totalTokenCount || 240;
     const rawText = response.text?.trim() || "";
+    outputChars = rawText.length;
     const parsedJson = parseGeminiJson(rawText);
     const validated = validateStructuredAssistantDraft(parsedJson);
     if (!validated.success) {
@@ -905,6 +1203,24 @@ export async function executeRecommendationPipeline(
         reasons: ["Product scope was not clear enough to reuse the previous product safely."],
       },
     };
+  } else if (pendingActionReply === "reject" && context?.pendingAction) {
+    const guidance = buildRejectedPendingActionGuidance(context.pendingAction, constraints);
+    suggestedRepliesForResult = guidance.suggestedReplies;
+    pendingActionForResult = guidance.pendingAction;
+    draft = {
+      responseText: guidance.responseText,
+      recommendations: [],
+      noMatch: true,
+      clarificationQuestion: null,
+      safetyVerdict: {
+        status: "safe",
+        isSafe: true,
+        reasonCodes: ["SAFE"],
+        reasons: ["A pending catalogue adjustment was explicitly declined."],
+      },
+    };
+    stageTimer.record("mainGeneration", 0);
+    stageTimer.record("validation", 0);
   } else if (constraints.needsClarification) {
     draft = {
       responseText: constraints.clarificationQuestion || "Shou 3am tdawwer 3leih?",
@@ -920,6 +1236,8 @@ export async function executeRecommendationPipeline(
     };
   } else if (candidates.length === 0) {
     const guidance = buildNoMatchGuidance(catalogue, constraints);
+    suggestedRepliesForResult = guidance.suggestedReplies;
+    pendingActionForResult = guidance.pendingAction;
     draft = {
       responseText: guidance.responseText,
       recommendations: [],
@@ -932,31 +1250,61 @@ export async function executeRecommendationPipeline(
         reasons: ["Legitimate catalogue no-match."],
       },
     };
-  } else if (isGeminiConfigured()) {
-    try {
-      draft = await generateGeminiDraft();
-    } catch (error) {
-      console.warn("Gemini structured recommendation failed", classifyGeminiFailure(error));
-      isFallback = true;
-      generationErrorCode = classifyGeminiFailure(error);
-      noteGeminiFailure(generationErrorCode);
-      generationError = generationErrorCode === "MODEL_QUOTA_EXHAUSTED"
-        ? "Gemini quota is currently exhausted; this answer was rebuilt directly from the verified catalogue."
-        : "Gemini was temporarily unavailable; this answer was rebuilt directly from the verified catalogue.";
-      draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
-    }
+    stageTimer.record("mainGeneration", 0);
+    stageTimer.record("validation", 0);
   } else {
+    const fastPathReason =
+      !isSpecialIntent &&
+      !productScopeNeedsClarification &&
+      !constraints.needsClarification
+        ? getDeterministicFastPathReason(userMessage, constraints, candidates)
+        : null;
+    if (fastPathReason !== null) {
+      stageTimer.record("mainGeneration", 0);
+      stageTimer.start("validation");
+      draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+      outputChars = draft.responseText.length;
+      stageTimer.end("validation");
+      fastPathState.used = true;
+      fastPathState.reason = fastPathReason;
+    } else if (isGeminiConfigured()) {
+      try {
+        draft = await generateGeminiDraft();
+      } catch (error) {
+        console.warn("Gemini structured recommendation failed", classifyGeminiFailure(error));
+        isFallback = true;
+        generationErrorCode = classifyGeminiFailure(error);
+        noteGeminiFailure(generationErrorCode);
+        generationError = generationErrorCode === "MODEL_QUOTA_EXHAUSTED"
+          ? "Gemini quota is currently exhausted; this answer was rebuilt directly from the verified catalogue."
+          : "Gemini was temporarily unavailable; this answer was rebuilt directly from the verified catalogue.";
+        stageTimer.start("validation");
+        draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+        outputChars = draft.responseText.length;
+        stageTimer.end("validation");
+      }
+    } else {
 
-    isFallback = true;
-    draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+      isFallback = true;
+      stageTimer.start("validation");
+      draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+      outputChars = draft.responseText.length;
+      stageTimer.end("validation");
+    }
   }
 
+  if (outputChars === 0) {
+    outputChars = draft.responseText.length;
+  }
 
+  stageTimer.start("evaluation");
   let evaluation = evaluateAssistantDraft(draft, candidates, constraints, {
     evaluatorModel: isGeminiConfigured() ? settings.modelName : null,
   });
+  stageTimer.end("evaluation");
 
-  if (evaluation.decision === "regenerate" && !generationError && isGeminiConfigured()) {
+  if (evaluation.decision === "regenerate" && !generationError && isGeminiConfigured() && !fastPathState.used) {
+    stageTimer.start("regeneration");
     try {
       const correctionFeedback = evaluation.claims
         .filter((claim) => claim.verdict !== "supported")
@@ -967,17 +1315,24 @@ export async function executeRecommendationPipeline(
         evaluatorModel: settings.modelName,
         hasPriorRegenerationAttempt: true,
       });
+      regenerated = true;
     } catch (error) {
       isFallback = true;
       generationErrorCode = classifyGeminiFailure(error);
       noteGeminiFailure(generationErrorCode);
       generationError = "Gemini could not produce a verified correction; this answer was rebuilt directly from the catalogue.";
       draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+      outputChars = draft.responseText.length;
       evaluation = evaluateAssistantDraft(draft, candidates, constraints, {
         evaluatorModel: settings.modelName,
         hasPriorRegenerationAttempt: true,
       });
+      regenerated = true;
+    } finally {
+      stageTimer.end("regeneration");
     }
+  } else {
+    stageTimer.record("regeneration", 0);
   }
 
 
@@ -986,9 +1341,13 @@ export async function executeRecommendationPipeline(
     generationError = "The generated answer failed the grounding gate; a verified catalogue fallback was shown.";
     generationErrorCode = "MODEL_INVALID_OUTPUT";
     draft = buildDeterministicDraft(candidates, constraints, catalogue, userMessage);
+    outputChars = draft.responseText.length;
   }
 
-  const latencyMs = Date.now() - startTime;
+  const latencyMs = Date.now() - wallStartTime;
+  void elapsedMs(monoStartTime, nowMs());
+  const stages = stageTimer.timings();
+  const truncationSuspected = false;
 
   if (isGeminiConfigured()) {
     console.info(
@@ -1004,6 +1363,21 @@ export async function executeRecommendationPipeline(
         accuracyScore: evaluation.accuracy,
         understandingStatus: constraints.understanding?.semanticStatus ?? "not_needed",
         understandingErrorCode,
+        semanticExecuted: needsSemanticUnderstanding,
+        semanticSkipReason,
+        mainAttempts,
+        regenerated,
+        fastPathUsed: fastPathState.used,
+        fastPathReason: fastPathState.reason,
+        outputChars,
+        effectiveMaxOutputTokens,
+        truncationSuspected,
+        stages,
+        resolutionKind: activityResolution.kind,
+        resolutionConfidence: activityResolution.confidence,
+        correctionDetected,
+        stalePrevented,
+        mergeSource,
       })
     );
   }
@@ -1031,8 +1405,9 @@ export async function executeRecommendationPipeline(
     generationErrorCode,
     understandingErrorCode,
     suggestedReplies: draft.noMatch && !isSpecialIntent
-      ? buildNoMatchGuidance(catalogue, constraints).suggestedReplies
+      ? suggestedRepliesForResult
       : undefined,
+    pendingAction: pendingActionForResult,
     responseKind: isSpecialIntent
       ? "out_of_scope"
       : draft.clarificationQuestion
@@ -1040,5 +1415,19 @@ export async function executeRecommendationPipeline(
         : draft.noMatch
           ? "no_match"
           : "recommendation",
+    stages,
+    semanticExecuted: needsSemanticUnderstanding,
+    semanticSkipReason,
+    mainAttempts,
+    regenerated,
+    fastPath: { used: fastPathState.used, reason: fastPathState.reason },
+    outputChars,
+    effectiveMaxOutputTokens,
+    providerCalls: { semantic: semanticProviderCalls, main: mainAttempts },
+    resolutionKind: activityResolution.kind,
+    resolutionConfidence: activityResolution.confidence,
+    correctionDetected,
+    stalePrevented,
+    mergeSource,
   };
 }
