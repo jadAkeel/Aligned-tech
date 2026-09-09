@@ -89,11 +89,20 @@ export function RecommendationAssistant({
     if (!transcript || messages.length <= 1) return;
     const lastMessage = transcript.querySelector<HTMLElement>("[data-message]:last-of-type");
     if (!lastMessage) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : "smooth";
+
+    if (window.matchMedia("(max-width: 639px)").matches) {
+      lastMessage.scrollIntoView({ block: "nearest", behavior });
+      return;
+    }
+
     const top = lastMessage.getBoundingClientRect().top
       - transcript.getBoundingClientRect().top + transcript.scrollTop - 20;
     transcript.scrollTo({
       top,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      behavior,
     });
   }, [messages]);
 
@@ -203,15 +212,15 @@ export function RecommendationAssistant({
         </div>
 
         <div className="min-w-0 overflow-hidden border border-[#CFC0AE] bg-white">
-          <div className="px-4 py-3 border-b border-[#CFC0AE] flex flex-wrap items-center justify-between gap-2 min-h-16">
+          <div className="min-h-16 border-b border-[#CFC0AE] px-4 py-3 flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-sm font-semibold">KicksGuide</span>
             {messages.length > 1 && (
-              <div className="flex items-center gap-3 text-xs">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-xs sm:flex sm:gap-3">
                 <button type="button" onClick={handleResetConversation} disabled={isValidating}
                   className="min-touch-target px-2 text-[#6F655B] disabled:opacity-50">New chat</button>
                 <button type="button" onClick={() => setIsReportModalOpen(true)}
                   disabled={isValidating || !conversationId}
-                  className="min-touch-target px-3 border border-[#CFC0AE] text-[#2B2722] disabled:opacity-50">
+                  className="min-touch-target whitespace-nowrap px-3 border border-[#CFC0AE] text-[#2B2722] disabled:opacity-50">
                   Finish &amp; view report
                 </button>
               </div>
@@ -219,8 +228,7 @@ export function RecommendationAssistant({
           </div>
 
           <div ref={transcriptRef}
-            className="h-[420px] overflow-y-auto touch-pan-y space-y-5 p-4 outline-none sm:h-[520px] sm:p-5"
-            style={{ scrollbarGutter: "stable" }}
+            className="h-auto overflow-visible touch-pan-y space-y-5 p-4 outline-none sm:h-[520px] sm:overflow-y-auto sm:p-5 sm:[scrollbar-gutter:stable]"
             onWheel={handleTranscriptWheel}
             tabIndex={0}
             role="log" aria-live="polite" aria-label="Sneaker Concierge Transcript" aria-busy={isValidating}>

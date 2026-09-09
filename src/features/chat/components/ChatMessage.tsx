@@ -20,8 +20,8 @@ export function ChatMessage({
   if (isCustomer) {
     return (
       <div className="flex justify-end mb-4">
-        <div className="max-w-xl bg-[#E4D7C7] text-[#2B2722] rounded-md rounded-tr-sm p-4 border border-[#A44A2F]/30 shadow-sm">
-          <div className="flex items-center justify-between text-[11px] text-[#6F655B] mb-1.5">
+        <div className="min-w-36 w-fit max-w-[85%] bg-[#E4D7C7] text-[#2B2722] rounded-md rounded-tr-sm p-4 border border-[#A44A2F]/30 shadow-sm">
+          <div className="flex items-center justify-between gap-3 text-[11px] text-[#6F655B] mb-1.5">
             <span className="font-semibold text-[#667052]">You</span>
             <span>{message.timestamp}</span>
           </div>
@@ -39,7 +39,7 @@ export function ChatMessage({
 
   return (
     <div className="flex justify-start mb-6">
-      <div className="max-w-2xl min-w-0 w-full bg-[#FFFFFF] text-[#2B2722] rounded-md rounded-tl-sm p-5 border border-[#CFC0AE] ">
+      <div className="max-w-2xl min-w-0 w-full bg-[#FFFFFF] text-[#2B2722] rounded-md rounded-tl-sm p-4 sm:p-5 border border-[#CFC0AE] ">
         <div className="flex items-center justify-between pb-3 border-b border-[#CFC0AE]/70 mb-3 text-xs">
           <div className="flex items-center gap-2">
             <div className="w-6 h-6 rounded-full bg-[#A44A2F]/20 text-[#A44A2F] flex items-center justify-center font-bold text-xs">

@@ -136,6 +136,63 @@ test.describe("KicksGuide Boutique Concierge End-to-End Journeys", () => {
     expect(sentMessages).toEqual(["mashy size 45 men budget 80", "Budget $135"]);
   });
 
+  test("Journey 1d: mobile chat uses page scrolling and keeps controls readable", async ({ page }) => {
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.route("**/api/settings", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        settings: { greeting: "Ahla! La shu baddak el sneakers?" },
+      }),
+    }));
+    await page.route("**/api/chat", (route) => route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        data: {
+          id: "mobile-answer",
+          sender: "assistant",
+          timestamp: "Just now",
+          text: "La shu baddak testa3melon aktar shi—running, mashy, gym, lifestyle, aw shi tene?",
+          scriptDir: "ltr",
+          recommendedProducts: [],
+        },
+        meta: {
+          conversationId: "00000000-0000-4000-8000-000000000099",
+          reportCapabilityToken: "test-capability",
+        },
+      }),
+    }));
+
+    await page.goto("/#concierge", { waitUntil: "networkidle" });
+    await page.getByRole("textbox", { name: "Ask the sneaker recommendation assistant" }).fill("Hi");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("testa3melon", { exact: false })).toBeVisible();
+
+    const layout = await page.evaluate(() => {
+      const transcript = document.querySelector<HTMLElement>("[role='log']");
+      const customerMessage = [...document.querySelectorAll<HTMLElement>("[data-message]")]
+        .find((element) => element.textContent?.includes("Hi"));
+      const customerHeader = customerMessage?.querySelector<HTMLElement>("div > div > div");
+      const labels = customerHeader?.querySelectorAll<HTMLElement>("span");
+      const you = labels?.[0]?.getBoundingClientRect();
+      const timestamp = labels?.[1]?.getBoundingClientRect();
+
+      return {
+        bodyFitsViewport: document.body.scrollWidth <= window.innerWidth,
+        transcriptOverflow: transcript ? getComputedStyle(transcript).overflowY : null,
+        customerLabelGap: you && timestamp ? timestamp.left - you.right : 0,
+      };
+    });
+
+    expect(layout.bodyFitsViewport).toBe(true);
+    expect(layout.transcriptOverflow).toBe("visible");
+    expect(layout.customerLabelGap).toBeGreaterThanOrEqual(12);
+    await expect(page.getByRole("button", { name: "Finish & view report" })).toHaveCSS("white-space", "nowrap");
+  });
+
   test("Journey 2: Product comparison modal and concierge handoff", async ({ page }) => {
     await page.goto("/", { waitUntil: "networkidle" });
 
