@@ -117,22 +117,11 @@ npm run dev
 
 The operations dashboard and its conversation API require a server-verified Supabase session with `app_metadata.role` set to `owner`. Sessions use `HttpOnly`, `Secure` (in production), `SameSite=Lax` cookies; unauthenticated visitors are redirected to `/login`, and non-owner accounts are denied. Catalogue, inventory, image, visual-analysis, and assistant-setting mutations enforce the same role server-side. Conversation lists and all-dataset KPIs load without transcripts; one transcript is fetched only when selected.
 
-## Cost estimate for 1,000 conversations per day
+## Cost estimate per assistant response
 
-The planning case assumes four recommendation turns per conversation, one Gemini request per recommendation turn, about 2,200 input tokens, and 600 output/thinking tokens per turn.
+For a simple planning number, one assistant response is estimated at approximately **$0.004** (less than half a cent) using Gemini 3.8 Flash rates, about 2,200 input tokens, and 600 output/thinking tokens. A response that also needs a separate semantic-understanding call is conservatively estimated at approximately **$0.008**.
 
-```text
-4,000 model requests/day
-8.8M input tokens/day  * $1.50/M = $13.20/day
-2.4M output tokens/day * $9.00/M = $21.60/day
-Model total                       = $34.80/day
-30-day model total                = $1,044/month
-With a 20% traffic/retry reserve  = about $1,253/month
-```
-
-Adding a $20 Vercel Pro baseline and $25 Supabase Pro baseline gives an initial planning total of about **$1,298/month**, before taxes and usage overages. Pricing should be checked again before launch: [Gemini API](https://ai.google.dev/gemini-api/docs/pricing), [Vercel](https://vercel.com/pricing), and [Supabase](https://supabase.com/pricing).
-
-Actual recommendation-generation usage should be lower when a turn is a clarification, store-policy question, off-topic request, no-match response, or catalogue-built fallback. The semantic slot interpreter runs only when use, collection, or no-fixed-budget meaning is due, or an explicit correction may change one of those fields; deterministic size and numeric-budget turns do not rely on its output. At the documented planning rates, a conservative per-call allowance of about 1,200 input tokens and the configured 768 output/thinking-token ceiling is about $8.71 per 1,000 interpreted turns. Two interpreted turns per conversation at 1,000 conversations/day would be about $522.72 per 30-day month before reserve, or $627.26 with the 20% reserve. Actual usage should be measured because resolved fields, deterministic fast paths, provider caching, thinking-token usage, and pricing affect the total.
+These are model-only estimates and exclude hosting/database costs. Actual usage varies with token counts, deterministic fast paths, clarification turns, fallback responses, caching, and provider pricing. The current checked-in runtime remains configured for `gemini-3.5-flash`; the figures above are a forward-looking estimate at the published Gemini 3.8 Flash rates and should be rechecked before switching models or launching. See the [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing).
 
 ## Known limits
 
