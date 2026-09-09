@@ -1,0 +1,9 @@
+.git
+.env*
+.next
+.vercel
+.deploy
+node_modules
+playwright-report
+test-results
+tmp

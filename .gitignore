@@ -1,0 +1,30 @@
+# Dependencies and build output
+node_modules/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# Local environments and secrets
+.env
+.env.*
+!.env.example
+
+# Local tooling and scratch files
+tmp/
+.vercel/
+supabase/.temp/
+*.log
+AGENTS.md
+CLAUDE.md
+
+# Operating system and editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+.vercel
+.env*
