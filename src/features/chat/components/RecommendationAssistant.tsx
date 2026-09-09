@@ -211,7 +211,7 @@ export function RecommendationAssistant({
           <h2 id="concierge-heading" className="text-3xl sm:text-4xl text-[#2B2722]">Find your next pair</h2>
         </div>
 
-        <div className="min-w-0 overflow-hidden border border-[#CFC0AE] bg-white">
+        <div className="min-w-0 overflow-hidden border border-[#CFC0AE] bg-white sm:grid sm:h-[calc(100dvh-5rem-3rem)] sm:grid-rows-[auto_minmax(0,1fr)_auto]">
           <div className="min-h-16 border-b border-[#CFC0AE] px-4 py-3 flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span className="text-sm font-semibold">KicksGuide</span>
             {messages.length > 1 && (
@@ -228,7 +228,7 @@ export function RecommendationAssistant({
           </div>
 
           <div ref={transcriptRef}
-            className="h-auto overflow-visible touch-pan-y space-y-5 p-4 outline-none sm:h-[520px] sm:overflow-y-auto sm:p-5 sm:[scrollbar-gutter:stable]"
+            className="h-auto overflow-visible touch-pan-y space-y-4 p-4 outline-none sm:h-auto sm:min-h-0 sm:overflow-y-auto sm:p-4 sm:[scrollbar-gutter:stable]"
             onWheel={handleTranscriptWheel}
             tabIndex={0}
             role="log" aria-live="polite" aria-label="Sneaker Concierge Transcript" aria-busy={isValidating}>
