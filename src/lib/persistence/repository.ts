@@ -615,7 +615,9 @@ export async function getReportByToken(
         )
         `)
       .eq("conversation_id", conv.id)
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: true })
+      // Both messages of a turn share one transaction timestamp: user before assistant.
+      .order("role", { ascending: false });
 
     const result = typeof (baseQuery as { range?: unknown }).range === "function"
       ? await (baseQuery as unknown as { range: (from: number, to: number) => Promise<{ data: unknown[] | null; error: { code?: string } | null }> }).range(from, from + messagePageSize - 1)
@@ -734,12 +736,16 @@ export async function getReportByToken(
   });
 
 
-  const { data: feedbackRow } = await client
+  const { data: feedbackRow, error: feedbackError } = await client
     .from("feedback")
     .select("rating, comment, created_at")
     .eq("conversation_id", conv.id)
     .order("created_at", { ascending: false })
+    .limit(1)
     .maybeSingle();
+  if (feedbackError) {
+    console.error("Report feedback load failed", feedbackError.code || "database_error");
+  }
 
   return {
     token,

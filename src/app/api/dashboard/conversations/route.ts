@@ -446,7 +446,9 @@ export async function GET(request?: Request) {
           )
         `)
         .in("conversation_id", convIds)
-        .order("created_at", { ascending: true });
+        .order("created_at", { ascending: true })
+        // Both messages of a turn share one transaction timestamp: user before assistant.
+        .order("role", { ascending: false });
 
       const hasRange = typeof (baseQuery as unknown as { range?: unknown }).range === "function";
       const result = hasRange

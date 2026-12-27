@@ -3,11 +3,18 @@ import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/lib/supabase/types";
 
 export async function proxy(request: NextRequest) {
+  // API routes authorize themselves; here they only need the refreshed session cookie.
+  const isApiRequest = request.nextUrl.pathname.startsWith("/api/");
+  if (isApiRequest && !request.cookies.getAll().some(({ name }) => name.startsWith("sb-"))) {
+    return NextResponse.next();
+  }
+
   const loginUrl = new URL("/login", request.url);
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
   if (!url?.startsWith("http") || !anonKey) {
+    if (isApiRequest) return NextResponse.next();
     loginUrl.searchParams.set("error", "unavailable");
     return NextResponse.redirect(loginUrl);
   }
@@ -42,6 +49,7 @@ export async function proxy(request: NextRequest) {
   });
 
   const { data, error } = await supabase.auth.getUser();
+  if (isApiRequest) return response;
   if (error || data.user?.app_metadata?.role !== "owner") {
     return NextResponse.redirect(loginUrl);
   }
@@ -51,5 +59,11 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/dashboard/:path*"],
+  matcher: [
+    "/dashboard/:path*",
+    "/api/dashboard/:path*",
+    "/api/catalog/:path*",
+    "/api/settings",
+    "/api/report",
+  ],
 };

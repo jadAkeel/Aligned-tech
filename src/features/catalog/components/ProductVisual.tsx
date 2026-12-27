@@ -51,7 +51,7 @@ export function ProductVisual({
             rel="noreferrer"
             className="font-semibold text-[#667052] hover:text-[#A44A2F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A44A2F]"
           >
-            Source on Pexels
+            Source on {image.sourceLicense === "unsplash" ? "Unsplash" : "Pexels"}
           </a>
         </figcaption>
       )}

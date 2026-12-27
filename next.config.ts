@@ -9,7 +9,7 @@ const securityHeaders = [
       // need eval. Keeping unsafe-eval out closes an unnecessary XSS escape hatch.
       "script-src 'self' 'unsafe-inline'",
       "style-src 'self' 'unsafe-inline'",
-      "img-src 'self' data: https://images.pexels.com",
+      "img-src 'self' data: https://images.pexels.com https://images.unsplash.com",
       "font-src 'self' data:",
       "connect-src 'self' https://*.supabase.co https://generativelanguage.googleapis.com",
       "frame-ancestors 'none'",
@@ -42,6 +42,11 @@ const nextConfig: NextConfig = {
         protocol: "https",
         hostname: "images.pexels.com",
         pathname: "/photos/**",
+      },
+      {
+        protocol: "https",
+        hostname: "images.unsplash.com",
+        pathname: "/photo-*",
       },
     ],
   },

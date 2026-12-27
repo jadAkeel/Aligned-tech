@@ -133,12 +133,12 @@ describe("Dashboard Permissions Separation & Privacy Suite", () => {
             return {
               select: () => ({
                 in: () => ({
-                  order: () => ({
+                  order: () => ({ order: () => ({
                     range: async () => ({
                       data: mockSharedMsg,
                       error: null,
                     }),
-                  }),
+                  }) }),
                 }),
               }),
             };
@@ -314,12 +314,12 @@ describe("Dashboard Permissions Separation & Privacy Suite", () => {
             return {
               select: () => ({
                 in: () => ({
-                  order: () => ({
+                  order: () => ({ order: () => ({
                     range: async () => ({
                       data: mockRawMsg,
                       error: null,
                     }),
-                  }),
+                  }) }),
                 }),
               }),
             };
