@@ -113,15 +113,26 @@ npm run dev
 | `/api/catalog/products` | Public GET / owner POST | Catalogue access and creation |
 | `/api/settings` | Public GET / owner POST | Redacted settings read and owner update |
 | `/api/report` | Scoped capability or report token | Report creation and feedback |
-| `/api/health` | Public | Secret-safe readiness flags |
+| `/api/health` | Public | Secret-safe configuration flags and a live database check |
 
 The operations dashboard and its conversation API require a server-verified Supabase session with `app_metadata.role` set to `owner`. Sessions use `HttpOnly`, `Secure` (in production), `SameSite=Lax` cookies; unauthenticated visitors are redirected to `/login`, and non-owner accounts are denied. Catalogue, inventory, image, visual-analysis, and assistant-setting mutations enforce the same role server-side. Conversation lists and all-dataset KPIs load without transcripts; one transcript is fetched only when selected.
 
-## Cost estimate per assistant response
+## Cost estimate for 1,000 conversations per day
 
-For a simple planning number, one assistant response is estimated at approximately **$0.004** (less than half a cent) using Gemini 3.8 Flash rates, about 2,200 input tokens, and 600 output/thinking tokens. A response that also needs a separate semantic-understanding call is conservatively estimated at approximately **$0.008**.
+The planning case assumes four recommendation turns per conversation, one Gemini request per turn, about 2,200 input tokens, and 600 output/thinking tokens per turn. The app requests `gemini-3.5-flash`, which Google now [routes to `gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/deprecations), so the estimate uses the Gemini 3.6 Flash rates that apply from January 1, 2027.
 
-These are model-only estimates and exclude hosting/database costs. Actual usage varies with token counts, deterministic fast paths, clarification turns, fallback responses, caching, and provider pricing. The current checked-in runtime remains configured for `gemini-3.5-flash`; the figures above are a forward-looking estimate at the published Gemini 3.8 Flash rates and should be rechecked before switching models or launching. See the [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing).
+```text
+4,000 model requests/day
+8.8M input tokens/day  * $1.50/M = $13.20/day
+2.4M output tokens/day * $7.50/M = $18.00/day
+Model total                       = $31.20/day
+30-day model total                = $936/month
+With a 20% traffic/retry reserve  = about $1,123/month
+```
+
+That is about **$0.008 per assistant response**. Adding a $20 Vercel Pro baseline and a $25 Supabase Pro baseline gives a planning total of about **$1,168/month**, before taxes and usage overages.
+
+Turns that also need the separate semantic-understanding call cost more; clarifications, store questions, no-match replies, and deterministic fast paths cost less or nothing. Measure real token usage and recheck pricing before launch: [Gemini API](https://ai.google.dev/gemini-api/docs/pricing), [Vercel](https://vercel.com/pricing), and [Supabase](https://supabase.com/pricing).
 
 ## Known limits
 

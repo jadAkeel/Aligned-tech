@@ -24,7 +24,7 @@ vi.mock("../supabase/client", () => ({
         select: () => ({
           eq: () => ({
             in: () => ({
-              order: () => ({
+              order: () => ({ order: () => ({
                 limit: async () => ({
                   data: [
                     {
@@ -55,7 +55,7 @@ vi.mock("../supabase/client", () => ({
                   ],
                   error: null,
                 }),
-              }),
+              }) }),
             }),
           }),
         }),

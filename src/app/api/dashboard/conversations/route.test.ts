@@ -98,10 +98,10 @@ describe("API /api/dashboard/conversations", () => {
           return {
             select: () => ({
               in: () => ({
-                order: async () => ({
+                order: () => ({ order: async () => ({
                   data: mockMessages,
                   error: null,
-                }),
+                }) }),
               }),
             }),
           };
@@ -356,7 +356,7 @@ describe("API /api/dashboard/conversations", () => {
               in: (_field: string, ids: string[]) => {
                 requestedConversationIds = ids;
                 return {
-                  order: async () => ({
+                  order: () => ({ order: async () => ({
                     data: [{
                       id: "message-requested",
                       conversation_id: conversationId,
@@ -368,7 +368,7 @@ describe("API /api/dashboard/conversations", () => {
                       created_at: new Date().toISOString(),
                     }],
                     error: null,
-                  }),
+                  }) }),
                 };
               },
             }),
@@ -483,12 +483,12 @@ describe("API /api/dashboard/conversations", () => {
           return {
             select: () => ({
               in: () => ({
-                order: () => ({
+                order: () => ({ order: () => ({
                   range: async () => ({
                     data: mockMessages,
                     error: null,
                   }),
-                }),
+                }) }),
               }),
             }),
           };

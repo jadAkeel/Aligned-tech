@@ -291,8 +291,8 @@ describe("Persistence Repository Layer", () => {
               maybeSingle: async () => ({ data: mockDb[table]?.find((r) => r.token_hash === val || r.id === val) || null, error: null }),
               single: async () => ({ data: mockDb[table]?.find((r) => r.id === val) || null, error: null }),
               order: () => ({
-                data: [],
-                maybeSingle: async () => ({ data: null, error: null }),
+                order: () => ({ data: [] }),
+                limit: () => ({ maybeSingle: async () => ({ data: null, error: null }) }),
               }),
             }),
           }),
@@ -432,26 +432,39 @@ describe("Persistence Repository Layer", () => {
         products: [productRow],
         product_images: [imageRow],
         product_visual_analysis: [visualRow],
-        feedback: [],
+        feedback: [
+          { conversation_id: conversationId, rating: 4, comment: "Latest", created_at: now },
+          { conversation_id: conversationId, rating: 2, comment: "Earlier", created_at: now },
+        ],
       };
 
+      const orders: Array<[string, string, boolean]> = [];
       const mockClient = {
         from: (table: string) => ({
           select: () => {
             const filters = new Map<string, unknown>();
+            let maxRows = Infinity;
             const builder = {
               eq(column: string, value: unknown) {
                 filters.set(column, value);
                 return builder;
               },
-              order() {
+              order(column: string, options: { ascending: boolean }) {
+                orders.push([table, column, options.ascending]);
+                return builder;
+              },
+              limit(count: number) {
+                maxRows = count;
                 return builder;
               },
               async maybeSingle() {
-                const data = (rows[table] || []).find((row) =>
+                const matches = (rows[table] || []).filter((row) =>
                   [...filters].every(([column, value]) => row[column] === value)
-                ) || null;
-                return { data, error: null };
+                ).slice(0, maxRows);
+                // PostgREST rejects maybeSingle() when several rows match.
+                return matches.length > 1
+                  ? { data: null, error: { code: "PGRST116" } }
+                  : { data: matches[0] || null, error: null };
               },
               async single() {
                 const data = (rows[table] || []).find((row) =>
@@ -478,6 +491,11 @@ describe("Persistence Repository Layer", () => {
 
       expect(report).not.toBeNull();
       expect(report?.messages[0].recommendedProducts?.[0].name).toBe(`${staticProduct.name} Live`);
+      expect(report?.feedback).toMatchObject({ rating: 4, comment: "Latest" });
+      expect(orders.filter(([table]) => table === "messages")).toEqual([
+        ["messages", "created_at", true],
+        ["messages", "role", false],
+      ]);
       expect(report?.messages[0].recommendedProducts?.[0].name).not.toBe(staticProduct.name);
     });
   });

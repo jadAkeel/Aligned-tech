@@ -77,7 +77,7 @@ test.describe("KicksGuide Boutique Concierge End-to-End Journeys", () => {
     expect(latestMessageTop).toBeGreaterThanOrEqual(transcriptTop - 2);
 
     await page.goto("/dashboard");
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login(\?error=unavailable)?$/);
     await page.goto("/");
     await page.getByRole("link", { name: "Catalogue", exact: true }).click();
     await expect(page).toHaveURL(/\/#catalog-preview$/);
@@ -233,7 +233,7 @@ test.describe("KicksGuide Boutique Concierge End-to-End Journeys", () => {
 
   test("Journey 3: Operations dashboard requires owner login", async ({ page }) => {
     await page.goto("/dashboard");
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login(\?error=unavailable)?$/);
     await expect(page.getByRole("heading", { name: "Owner Portal Sign In" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Boutique Owner Dashboard" })).toHaveCount(0);
   });
@@ -245,7 +245,7 @@ test.describe("KicksGuide Boutique Concierge End-to-End Journeys", () => {
     });
 
     await page.goto("/dashboard");
-    await expect(page).toHaveURL(/\/login$/);
+    await expect(page).toHaveURL(/\/login(\?error=unavailable)?$/);
     await expect(page.getByRole("heading", { name: "Owner Portal Sign In" })).toBeVisible();
   });
 

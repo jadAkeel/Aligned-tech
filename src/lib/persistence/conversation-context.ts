@@ -23,6 +23,8 @@ export async function loadConversationContext(conversationId: string): Promise<{
     .eq("conversation_id", conversationId)
     .in("role", ["user", "assistant"])
     .order("created_at", { ascending: false })
+    // Both messages of a turn share one transaction timestamp: newest-first puts assistant first.
+    .order("role", { ascending: true })
     .limit(8);
   if (error) throw new Error("Conversation context unavailable");
   const rows = recentRows ?? [];
